@@ -31,6 +31,7 @@ from .database import database_enabled, initialize_database
 from .storage import ORDERS
 
 from .outbox_publisher import run_outbox_publisher
+from .storage import get_order_by_id
 
 logger = get_service_logger(
     "order-service",
@@ -140,6 +141,44 @@ def require_authenticated_role(
         "user_id": x_user_id,
         "role": x_user_role,
     }
+
+
+
+
+
+@app.get(
+    "/orders/{order_id}",
+    response_model=Order,
+    summary="Получить заказ по идентификатору",
+)
+def get_order(
+    order_id: str,
+    user_info: dict = Depends(
+        require_authenticated_role
+    ),
+) -> Order:
+
+    order = get_order_by_id(order_id)
+
+    if order is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Заказ не найден",
+        )
+
+    if (
+        user_info["role"] != "admin"
+        and order.user_id != user_info["user_id"]
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к заказу",
+        )
+
+    return order
+
+
+
 
 @app.post(
     "/orders",
