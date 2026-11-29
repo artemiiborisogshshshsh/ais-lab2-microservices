@@ -222,7 +222,11 @@ def test_order_cancellation_logging():
     stream = io.StringIO()
 
     with (
-        patch.object(consumer, "ORDERS", []),
+        patch.object(
+            consumer,
+            "get_order_by_id",
+            return_value=None,
+        ),
         patch.object(
             consumer,
             "cancel_order",

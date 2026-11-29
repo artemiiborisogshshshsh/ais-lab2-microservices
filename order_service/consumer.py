@@ -7,7 +7,11 @@ from threading import Event
 
 import pika
 
-from .storage import confirm_order, cancel_order, ORDERS
+from .storage import (
+    confirm_order,
+    cancel_order,
+    get_order_by_id,
+)
 from .events import publish_order_cancelled
 
 from observability.logging import get_service_logger
@@ -88,10 +92,7 @@ def process_payment_result(
 
     elif event_name == "PaymentFailed":
 
-        order = next(
-            (order for order in ORDERS if order.id == order_id),
-            None,
-        )
+        order = get_order_by_id(order_id)
 
         if order is not None and order.status == "CANCELLED":
             logger.info(

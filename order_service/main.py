@@ -27,6 +27,10 @@ from observability.messaging_tracing import (
 )
 from opentelemetry.trace import NoOpTracerProvider
 
+from .database import database_enabled, initialize_database
+from .storage import ORDERS
+
+
 logger = get_service_logger(
     "order-service",
     __name__,
@@ -35,7 +39,11 @@ logger = get_service_logger(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запустить Consumer вместе с Order Service."""
+    """Запустить базу данных и Consumer."""
+
+    if database_enabled():
+        initialize_database(ORDERS)
+        logger.info("PostgreSQL database initialized")
 
     stop_event = Event()
 
@@ -52,6 +60,8 @@ async def lifespan(app: FastAPI):
     finally:
         stop_event.set()
         consumer_thread.join(timeout=3)
+
+
 app = FastAPI(
     title="Order Service",
     description="REST API для создания и получения заказов",

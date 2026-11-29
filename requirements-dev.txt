@@ -1,2 +1,3 @@
 -r catalog_service/requirements.txt
 pytest==9.2.0
+psycopg[binary]>=3.2,<4

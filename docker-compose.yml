@@ -102,8 +102,16 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
       RABBITMQ_URL: amqp://lab4:lab4pass@rabbitmq:5672/%2F
+      ORDER_DB_HOST: postgres
+      ORDER_DB_PORT: "5432"
+      ORDER_DB_NAME: orders_db
+      ORDER_DB_USER: orders_app
+      ORDER_DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD_is_required}
     depends_on:
-      - rabbitmq
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
 
   graphql-gateway:
     build:
