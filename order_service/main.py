@@ -30,6 +30,7 @@ from opentelemetry.trace import NoOpTracerProvider
 from .database import database_enabled, initialize_database
 from .storage import ORDERS
 
+from .outbox_publisher import run_outbox_publisher
 
 logger = get_service_logger(
     "order-service",
@@ -39,27 +40,45 @@ logger = get_service_logger(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запустить базу данных и Consumer."""
+    """Запустить базу данных и обработчики событий."""
 
     if database_enabled():
         initialize_database(ORDERS)
         logger.info("PostgreSQL database initialized")
 
     stop_event = Event()
+    outbox_stop_event = Event()
 
     consumer_thread = Thread(
         target=consume_payment_results,
         args=(stop_event,),
-        daemon=True
+        daemon=True,
     )
 
     consumer_thread.start()
 
+    outbox_thread = None
+
+    if database_enabled():
+        outbox_thread = Thread(
+            target=run_outbox_publisher,
+            args=(outbox_stop_event, tracer),
+            daemon=True,
+        )
+
+        outbox_thread.start()
+
     try:
         yield
+
     finally:
         stop_event.set()
+        outbox_stop_event.set()
+
         consumer_thread.join(timeout=3)
+
+        if outbox_thread is not None:
+            outbox_thread.join(timeout=12)
 
 
 app = FastAPI(

@@ -9,6 +9,12 @@ from psycopg.types.json import Jsonb
 
 from .models import Order
 
+from datetime import datetime, timezone
+from uuid import uuid5, NAMESPACE_URL
+
+from opentelemetry.trace.propagation.tracecontext import (
+    TraceContextTextMapPropagator,
+)
 
 def database_enabled() -> bool:
     return bool(os.getenv("ORDER_DB_HOST"))
@@ -50,6 +56,26 @@ def initialize_database(seed_orders):
             ON orders (user_id)
         """)
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS outbox_events (
+                sequence_id BIGSERIAL PRIMARY KEY,
+                event_id TEXT NOT NULL UNIQUE,
+                order_id TEXT NOT NULL REFERENCES orders(id),
+                version INTEGER NOT NULL,
+                event JSONB NOT NULL,
+                trace_headers JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                published_at TIMESTAMPTZ,
+                UNIQUE (order_id, version)
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_outbox_pending
+            ON outbox_events (sequence_id)
+            WHERE published_at IS NULL
+        """)
+
         for order in seed_orders:
             insert_order(conn, order)
 
@@ -78,9 +104,26 @@ def insert_order(conn, order: Order):
     )
 
 
+
 def save_order(order: Order):
     with connect() as conn:
         insert_order(conn, order)
+
+        enqueue_event(
+            conn=conn,
+            order_id=order.id,
+            event_type="OrderCreated",
+            version=1,
+            payload={
+                "userId": order.user_id,
+                "items": [
+                    item.model_dump(by_alias=True)
+                    for item in order.items
+                ],
+                "totalAmount": order.total_amount,
+            },
+        )
+
 
 
 def get_orders(user_id: str) -> list[Order]:
@@ -140,4 +183,80 @@ def update_status(
             (new_status, order_id),
         )
 
+        event_types = {
+            "CONFIRMED": "OrderPaid",
+            "CANCELLED": "OrderCancelled",
+        }
+
+        created_event = conn.execute(
+            """
+            SELECT event_id
+            FROM outbox_events
+            WHERE order_id = %s AND version = 1
+            """,
+            (order_id,),
+        ).fetchone()
+
+        if created_event is not None:
+            enqueue_event(
+                conn=conn,
+                order_id=order_id,
+                event_type=event_types[new_status],
+                version=2,
+                payload={},
+            )
+
     return True, True
+
+
+def enqueue_event(
+    conn,
+    order_id: str,
+    event_type: str,
+    version: int,
+    payload: dict,
+):
+    """Сохранить событие для последующей отправки в Kafka."""
+
+    event_id = str(
+        uuid5(
+            NAMESPACE_URL,
+            f"ais:orders:{order_id}:{version}",
+        )
+    )
+
+    event = {
+        "eventId": event_id,
+        "orderId": order_id,
+        "eventType": event_type,
+        "version": version,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "payload": payload,
+    }
+
+    trace_headers = {}
+
+    TraceContextTextMapPropagator().inject(
+        trace_headers
+    )
+
+    conn.execute(
+        """
+        INSERT INTO outbox_events (
+            event_id,
+            order_id,
+            version,
+            event,
+            trace_headers
+        )
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (order_id, version) DO NOTHING
+        """,
+        (
+            event_id,
+            order_id,
+            version,
+            Jsonb(event),
+            Jsonb(trace_headers),
+        ),
+    )
