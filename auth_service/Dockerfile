@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir \
     --retries 10 \
     -r requirements.txt \
     -r requirements-tracing.txt
-
+    
 COPY auth_service ./auth_service
 COPY observability /app/observability
 

@@ -2,7 +2,7 @@ import json
 import logging
 import sys
 from datetime import datetime, timezone
-from opentelemetry.trace import NoOpTracerProvider
+
 try:
     from opentelemetry import trace
 except ImportError:
