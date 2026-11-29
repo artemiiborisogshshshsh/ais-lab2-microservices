@@ -4,7 +4,13 @@ WORKDIR /app
 
 COPY order_read_service/requirements.txt ./requirements.txt
 
-RUN pip install --no-cache-dir -r requirements.txt
+COPY observability/requirements-tracing.txt .
+
+RUN pip install --no-cache-dir \
+    --timeout 120 \
+    --retries 10 \
+    -r requirements.txt \
+    -r requirements-tracing.txt
 
 COPY order_read_service/ ./order_read_service/
 COPY observability /app/observability

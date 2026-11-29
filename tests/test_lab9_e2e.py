@@ -11,7 +11,11 @@ import httpx
 import pytest
 
 from test_jaeger_integration import wait_for_order_logs
-
+from observability.tracing import create_tracer_provider
+from opentelemetry.trace.propagation.tracecontext import (
+    TraceContextTextMapPropagator,
+)
+from test_jaeger_integration import get_trace
 
 GATEWAY_URL = "http://localhost:8090"
 ANALYTICS_URL = "http://localhost:8006"
@@ -23,56 +27,87 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def authenticated_client():
 
     username = f"e2e_{uuid4().hex[:12]}"
     email = f"{username}@example.com"
     password = "E2EDemo123!"
 
-    with httpx.Client(
-        base_url=GATEWAY_URL,
-        timeout=15,
-    ) as client:
+    provider = create_tracer_provider(
+        "lab9-e2e",
+        endpoint="http://127.0.0.1:4318/v1/traces",
+    )
 
-        response = client.post(
-            "/auth/register",
-            json={
-                "username": username,
-                "email": email,
-                "phone": "+79990000000",
-                "password": password,
-            },
-        )
+    tracer = provider.get_tracer(__name__)
 
-        assert response.status_code == 201, response.text
-        print("\n[OK] Registration: HTTP 201")
+    try:
+        with tracer.start_as_current_span(
+            "Complete E2E order flow"
+        ) as span:
 
-        response = client.post(
-            "/auth/login",
-            json={
-                "email": email,
-                "password": password,
-            },
-        )
+            trace_id = format(
+                span.get_span_context().trace_id,
+                "032x",
+            )
 
-        assert response.status_code == 200, response.text
+            headers = {}
 
-        token = response.json()["access_token"]
-        assert token
+            TraceContextTextMapPropagator().inject(
+                headers
+            )
 
-        client.headers["Authorization"] = (
-            f"Bearer {token}"
-        )
+            print(f"\nTrace ID: {trace_id}")
 
-        print("[OK] Authentication: JWT received")
+            with httpx.Client(
+                base_url=GATEWAY_URL,
+                timeout=15,
+                headers=headers,
+            ) as client:
 
-        response = client.get("/auth/me")
-        assert response.status_code == 200
+                response = client.post(
+                    "/auth/register",
+                    json={
+                        "username": username,
+                        "email": email,
+                        "phone": "+79990000000",
+                        "password": password,
+                    },
+                )
 
-        user_id = response.json()["user_id"]
+                assert response.status_code == 201, response.text
 
-        yield client, user_id
+                print("[OK] Registration: HTTP 201")
+
+                response = client.post(
+                    "/auth/login",
+                    json={
+                        "email": email,
+                        "password": password,
+                    },
+                )
+
+                assert response.status_code == 200, response.text
+
+                token = response.json()["access_token"]
+                assert token
+
+                client.headers["Authorization"] = (
+                    f"Bearer {token}"
+                )
+
+                print("[OK] Authentication: JWT received")
+
+                response = client.get("/auth/me")
+                assert response.status_code == 200
+
+                user_id = response.json()["user_id"]
+
+                yield client, user_id, trace_id
+
+    finally:
+        provider.force_flush(timeout_millis=10000)
+        provider.shutdown()
 
 
 def get_analytics():
@@ -185,8 +220,8 @@ def test_complete_order_flow(
     read_status,
 ):
 
-    client, user_id = authenticated_client
-
+    client, user_id, trace_id = authenticated_client
+    
     print(f"\n--- E2E: {expected_status} ---")
 
     before = get_analytics()
@@ -198,6 +233,7 @@ def test_complete_order_flow(
     assert response.status_code == 200, response.text
 
     products = response.json()["products"]
+    catalog_instance = response.json()["instance_id"]
     assert products
 
     product = products[0]
@@ -373,4 +409,89 @@ def test_complete_order_flow(
 
     print("[OK] Analytics: orders +1, events +2")
     print(f"[OK] Analytics: {read_status} +1")
+
+    expected_services = {
+        "api-gateway",
+        "auth-service",
+        catalog_instance,
+        "order-service",
+        "payment-service",
+        "notification-service",
+        "order-read-service",
+        "analytics-service",
+    }
+
+    final_event = (
+        "OrderCancelled"
+        if simulate_failure
+        else "OrderPaid"
+    )
+
+    expected_events = {
+        "OrderCreated",
+        final_event,
+    }
+
+    def check_trace():
+
+        spans = get_trace(trace_id)
+
+        services = {
+            span["service"]
+            for span in spans
+        }
+
+        if not expected_services.issubset(services):
+            return None
+
+        for service, span_name in (
+            (
+                "order-service",
+                "publish kafka orders-events",
+            ),
+            (
+                "order-read-service",
+                "consume kafka orders-events",
+            ),
+            (
+                "analytics-service",
+                "consume kafka orders-events",
+            ),
+        ):
+
+            observed_events = {
+                span["attributes"].get("event.type")
+                for span in spans
+                if span["service"] == service
+                and span["name"] == span_name
+                and span["attributes"].get("order.id")
+                == order_id
+            }
+
+            if not expected_events.issubset(
+                observed_events
+            ):
+                return None
+
+        return spans
+
+    spans = wait_until(
+        check_trace,
+        "Complete distributed trace",
+        timeout=60,
+    )
+
+    assert all(
+        span["trace_id"] == trace_id
+        for span in spans
+    )
+
+    print("[OK] Jaeger: all required services traced")
+    print(f"[OK] Jaeger: {len(spans)} spans")
+
+    print(
+        f"Trace URL: "
+        f"http://localhost:16686/trace/{trace_id}"
+    )
+
     print(f"E2E {expected_status}: SUCCESS")
