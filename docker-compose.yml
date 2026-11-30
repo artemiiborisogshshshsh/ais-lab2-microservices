@@ -10,6 +10,17 @@ x-http-healthcheck: &http-healthcheck
   retries: 5
   start_period: 20s
 
+x-worker-healthcheck: &worker-healthcheck
+  test:
+    - CMD
+    - python
+    - -c
+    - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/metrics', timeout=3).close()"
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 120s
+
 services:
   postgres:
     image: postgres:16-bookworm
@@ -73,6 +84,7 @@ services:
       consul:
         condition: service_healthy
     healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   catalog-1:
     image: ais-catalog:latest
@@ -92,6 +104,7 @@ services:
       consul:
         condition: service_healthy
     healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   catalog-2:
     image: ais-catalog:latest
@@ -110,6 +123,7 @@ services:
       catalog-1:
         condition: service_healthy
     healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   nginx:
     image: nginx:alpine
@@ -162,6 +176,7 @@ services:
       kafka:
         condition: service_healthy
     healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   graphql-gateway:
     build:
@@ -176,6 +191,7 @@ services:
       nginx:
         condition: service_healthy
     healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   rabbitmq:
     image: rabbitmq:3-management
@@ -186,11 +202,12 @@ services:
       RABBITMQ_DEFAULT_USER: lab4
       RABBITMQ_DEFAULT_PASS: lab4pass
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 15
       start_period: 10s
+    restart: unless-stopped
 
   payment-service:
     build:
@@ -203,6 +220,7 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
 
   notification-service:
@@ -216,6 +234,7 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
 
   payment-grpc:
@@ -226,6 +245,16 @@ services:
       - "127.0.0.1:50051:50051"
     environment:
       GRPC_PORT: "50051"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import grpc; channel = grpc.insecure_channel('127.0.0.1:50051'); grpc.channel_ready_future(channel).result(timeout=3); channel.close()"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   kafka:
@@ -269,6 +298,19 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/actuator/health
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
 
   order-read-service:
     build:
@@ -341,6 +383,18 @@ services:
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:9090/-/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   loki:
@@ -348,17 +402,46 @@ services:
     command: -config.file=/etc/loki/local-config.yaml
     ports:
       - "127.0.0.1:3100:3100"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:3100/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
     restart: unless-stopped
 
   promtail:
-    image: grafana/promtail:2.9.0
+    build:
+      context: ./observability
+      dockerfile: Dockerfile.promtail
+    image: ais-promtail:2.9.0
     command: -config.file=/etc/promtail/config.yml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./observability/promtail-config.yml:/etc/promtail/config.yml:ro
       - promtail-data:/var/lib/promtail
     depends_on:
-      - loki
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/busybox
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:9080/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
   jaeger:
@@ -366,6 +449,18 @@ services:
     ports:
       - "127.0.0.1:16686:16686"
       - "127.0.0.1:4318:4318"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:13133/status
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
   grafana:
@@ -381,9 +476,24 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
-      - prometheus
-      - loki
-      - jaeger
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      jaeger:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:3000/api/health
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
 
 volumes:

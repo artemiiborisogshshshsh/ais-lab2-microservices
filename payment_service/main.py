@@ -9,6 +9,7 @@ from observability.messaging_tracing import (
     traced_consumer,
     setup_worker_tracing,
 )
+from observability.rabbitmq_connection import connect_rabbitmq
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from observability.operation_metrics import OperationMetrics
@@ -136,13 +137,9 @@ def process_order(ch, method, properties, body):
 
 def main():
     setup_worker_tracing("payment-service")
-    metrics.start(port=9100)
+
     try:
-        connection = pika.BlockingConnection(
-            pika.URLParameters(
-                os.environ["RABBITMQ_URL"]
-            )
-        )
+        connection = connect_rabbitmq()
 
     except (pika.exceptions.AMQPError, OSError):
         logger.error("RabbitMQ connection failed")
@@ -193,6 +190,8 @@ def main():
         on_message_callback=process_order,
         auto_ack=False,
     )
+
+    metrics.start(port=9100)
 
     logger.info("Payment Service started")
     logger.info("Waiting for OrderCreated events")
