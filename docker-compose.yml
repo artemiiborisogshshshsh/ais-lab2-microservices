@@ -53,7 +53,9 @@ services:
 
   consul:
     image: hashicorp/consul:latest
-    command: agent -dev -client=0.0.0.0
+    command: agent -dev -client=0.0.0.0 -config-file=/consul/services.json
+    volumes:
+      - ./consul/services.json:/consul/services.json:ro
     ports:
       - "8500:8500"
     healthcheck:
