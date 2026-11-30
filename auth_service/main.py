@@ -13,7 +13,7 @@ from observability.metrics import setup_metrics
 from observability.http_logging import setup_http_logging
 from observability.http_tracing import setup_http_tracing
 # Настройка приложения и документации OpenAPI
-
+from observability.health import setup_health
 app = FastAPI(
     title="Auth Service",
     description=(
@@ -30,7 +30,7 @@ setup_http_logging(app, "auth-service")
 setup_http_tracing(app, "auth-service")
 
 security = HTTPBearer()
-
+setup_health(app, "auth-service")
 # Модели входящих данных
 
 class RegistrationRequest(BaseModel):

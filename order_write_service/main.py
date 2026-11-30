@@ -2,7 +2,7 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from observability.metrics import setup_metrics
-
+from observability.health import setup_health
 from order_write_service.event_store import (
     EventStore,
     ConcurrencyError,
@@ -20,7 +20,7 @@ app = FastAPI(
     title="Order Write Service",
     description="CQRS Write Side для управления заказами"
 )
-
+setup_health(app, "order-write-service")
 setup_metrics(app)
 # Создаём единое In-Memory хранилище
 event_store = EventStore()

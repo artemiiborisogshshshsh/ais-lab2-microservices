@@ -1,5 +1,5 @@
 """REST API для Order Service."""
-
+from observability.health import setup_health
 from fastapi import (
     FastAPI,
     Query,
@@ -88,6 +88,7 @@ app = FastAPI(
     version="1.2.0",
     lifespan=lifespan,
 )
+setup_health(app, "order-service")
 setup_metrics(app, registry=ORDER_REGISTRY)
 setup_http_logging(app, "order-service")
 

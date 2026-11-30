@@ -39,7 +39,7 @@ async def rate_limit_middleware(
 ):
     if (
             request.method == "GET"
-            and request.url.path == "/metrics"
+           and request.url.path in ("/metrics", "/health/live")
         ):
             return await call_next(request)
     ip = request.client.host if request.client else "unknown"
