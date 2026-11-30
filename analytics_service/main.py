@@ -7,6 +7,9 @@ from threading import Event, Lock, Thread
 from fastapi import FastAPI
 from kafka import KafkaConsumer
 from observability.metrics import setup_metrics
+from observability.http_tracing import setup_http_tracing
+from observability.kafka_tracing import process_kafka_message
+
 
 KAFKA_SERVER = os.getenv(
     "KAFKA_BOOTSTRAP_SERVERS",
@@ -17,6 +20,7 @@ TOPIC = "orders-events"
 
 # Текущее состояние заказов для аналитики
 orders = {}
+
 
 # Защита от повторной обработки сообщений
 processed_events = set()
@@ -136,7 +140,11 @@ def consume_events(stop_event):
                 for messages in batches.values():
                     for message in messages:
                         try:
-                            apply_event(message.value)
+                            process_kafka_message(
+                                message,
+                                tracer,
+                                apply_event,
+                            )
 
                         except Exception as error:
                             print(
@@ -182,7 +190,16 @@ app = FastAPI(
     lifespan=lifespan
 )
 setup_metrics(app)
+tracer_provider = setup_http_tracing(
+    app,
+    "analytics-service",
+)
 
+tracer = (
+    tracer_provider.get_tracer(__name__)
+    if tracer_provider is not None
+    else None
+)
 @app.get("/health")
 def health():
     return {

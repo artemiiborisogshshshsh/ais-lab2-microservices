@@ -27,6 +27,12 @@ from observability.messaging_tracing import (
 )
 from opentelemetry.trace import NoOpTracerProvider
 
+from .database import database_enabled, initialize_database
+from .storage import ORDERS
+
+from .outbox_publisher import run_outbox_publisher
+from .storage import get_order_by_id
+
 logger = get_service_logger(
     "order-service",
     __name__,
@@ -35,23 +41,47 @@ logger = get_service_logger(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Запустить Consumer вместе с Order Service."""
+    """Запустить базу данных и обработчики событий."""
+
+    if database_enabled():
+        initialize_database(ORDERS)
+        logger.info("PostgreSQL database initialized")
 
     stop_event = Event()
+    outbox_stop_event = Event()
 
     consumer_thread = Thread(
         target=consume_payment_results,
         args=(stop_event,),
-        daemon=True
+        daemon=True,
     )
 
     consumer_thread.start()
 
+    outbox_thread = None
+
+    if database_enabled():
+        outbox_thread = Thread(
+            target=run_outbox_publisher,
+            args=(outbox_stop_event, tracer),
+            daemon=True,
+        )
+
+        outbox_thread.start()
+
     try:
         yield
+
     finally:
         stop_event.set()
+        outbox_stop_event.set()
+
         consumer_thread.join(timeout=3)
+
+        if outbox_thread is not None:
+            outbox_thread.join(timeout=12)
+
+
 app = FastAPI(
     title="Order Service",
     description="REST API для создания и получения заказов",
@@ -111,6 +141,44 @@ def require_authenticated_role(
         "user_id": x_user_id,
         "role": x_user_role,
     }
+
+
+
+
+
+@app.get(
+    "/orders/{order_id}",
+    response_model=Order,
+    summary="Получить заказ по идентификатору",
+)
+def get_order(
+    order_id: str,
+    user_info: dict = Depends(
+        require_authenticated_role
+    ),
+) -> Order:
+
+    order = get_order_by_id(order_id)
+
+    if order is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Заказ не найден",
+        )
+
+    if (
+        user_info["role"] != "admin"
+        and order.user_id != user_info["user_id"]
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Нет доступа к заказу",
+        )
+
+    return order
+
+
+
 
 @app.post(
     "/orders",

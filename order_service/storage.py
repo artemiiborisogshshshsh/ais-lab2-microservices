@@ -10,6 +10,8 @@ from .business_metrics import (
     ORDERS_CANCELLED,
 )
 
+from . import database
+
 # Идентификаторы товаров соответствуют тестовым данным Catalog Service.
 
 ORDERS: list[Order] = [
@@ -52,14 +54,31 @@ ORDERS: list[Order] = [
     ),
 ]
 
-
 def get_orders_by_user_id(user_id: str) -> list[Order]:
-    """Вернуть заказы пользователя или пустой список."""
-    return [order for order in ORDERS if order.user_id == user_id]
+    """Вернуть заказы пользователя."""
+
+    if database.database_enabled():
+        return database.get_orders(user_id)
+
+    return [
+        order for order in ORDERS
+        if order.user_id == user_id
+    ]
+
+def get_order_by_id(order_id: str) -> Order | None:
+    """Найти заказ по идентификатору."""
+
+    if database.database_enabled():
+        return database.get_order(order_id)
+
+    return next(
+        (order for order in ORDERS if order.id == order_id),
+        None,
+    )
 
 
 def create_order(data: OrderCreate) -> Order:
-    """Создать новый заказ и сохранить его в памяти."""
+    """Создать и сохранить новый заказ."""
 
     new_order = Order(
         id=str(uuid4()),
@@ -67,18 +86,31 @@ def create_order(data: OrderCreate) -> Order:
         created_at=datetime.now(timezone.utc),
         items=data.items,
         status="PENDING",
-        total_amount=data.total_amount
+        total_amount=data.total_amount,
     )
 
-    ORDERS.append(new_order)
+    if database.database_enabled():
+        database.save_order(new_order)
+    else:
+        ORDERS.append(new_order)
 
     ORDERS_CREATED.inc()
 
     return new_order
 
+
 def confirm_order(order_id: str) -> bool:
     """Подтвердить заказ после успешной оплаты."""
+    if database.database_enabled():
+        success, changed = database.update_status(
+            order_id,
+            "CONFIRMED",
+        )
 
+        if changed:
+            ORDERS_PAID.inc()
+
+        return success
     for order in ORDERS:
 
         # Ищем заказ по идентификатору
@@ -114,7 +146,17 @@ def confirm_order(order_id: str) -> bool:
 
 def cancel_order(order_id: str) -> bool:
     """Отменить заказ после ошибки оплаты."""
+    if database.database_enabled():
+        success, changed = database.update_status(
+            order_id,
+            "CANCELLED",
+        )
 
+        if changed:
+            ORDERS_CANCELLED.inc()
+
+        return success
+    
     for order in ORDERS:
 
         if order.id == order_id:
