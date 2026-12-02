@@ -1,0 +1,5 @@
+FROM busybox:1.37.0-musl AS tools
+
+FROM grafana/promtail:2.9.0
+
+COPY --from=tools /bin/busybox /usr/local/bin/busybox

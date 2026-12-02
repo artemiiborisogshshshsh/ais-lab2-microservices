@@ -1,0 +1,148 @@
+
+{
+  "services": [
+    {
+      "id": "order-service",
+      "name": "order",
+      "address": "order-service",
+      "port": 8000,
+      "tags": ["http", "business"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://order-service:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "payment-service",
+      "name": "payment",
+      "address": "payment-service",
+      "port": 9100,
+      "tags": ["rabbitmq", "worker", "metrics"],
+      "check": {
+        "name": "Worker Health Check",
+        "http": "http://payment-service:9100/metrics",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "notification-service",
+      "name": "notification",
+      "address": "notification-service",
+      "port": 9100,
+      "tags": ["rabbitmq", "worker", "metrics"],
+      "check": {
+        "name": "Worker Health Check",
+        "http": "http://notification-service:9100/metrics",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "payment-grpc",
+      "name": "payment-grpc",
+      "address": "payment-grpc",
+      "port": 50051,
+      "tags": ["grpc"],
+      "check": {
+        "name": "TCP Health Check",
+        "tcp": "payment-grpc:50051",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "analytics-service",
+      "name": "analytics",
+      "address": "analytics-service",
+      "port": 8000,
+      "tags": ["http", "kafka"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://analytics-service:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "order-read-service",
+      "name": "order-read",
+      "address": "order-read-service",
+      "port": 8000,
+      "tags": ["http", "cqrs", "read"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://order-read-service:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "order-write-service",
+      "name": "order-write",
+      "address": "order-write-service",
+      "port": 8000,
+      "tags": ["http", "cqrs", "write"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://order-write-service:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "graphql-gateway",
+      "name": "graphql-gateway",
+      "address": "graphql-gateway",
+      "port": 8000,
+      "tags": ["http", "graphql"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://graphql-gateway:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "jwt-validator",
+      "name": "jwt-validator",
+      "address": "jwt-validator",
+      "port": 8000,
+      "tags": ["http", "security"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://jwt-validator:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "api-gateway",
+      "name": "api-gateway",
+      "address": "api-gateway",
+      "port": 8000,
+      "tags": ["http", "gateway"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://api-gateway:8000/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    },
+    {
+      "id": "nginx",
+      "name": "nginx",
+      "address": "nginx",
+      "port": 80,
+      "tags": ["http", "proxy", "load-balancer"],
+      "check": {
+        "name": "HTTP Health Check",
+        "http": "http://nginx:80/health/live",
+        "interval": "10s",
+        "timeout": "3s"
+      }
+    }
+  ]
+}

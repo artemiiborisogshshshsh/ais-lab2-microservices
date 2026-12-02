@@ -1,3 +1,26 @@
+
+x-http-healthcheck: &http-healthcheck
+  test:
+    - CMD
+    - python
+    - -c
+    - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3).close()"
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 20s
+
+x-worker-healthcheck: &worker-healthcheck
+  test:
+    - CMD
+    - python
+    - -c
+    - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/metrics', timeout=3).close()"
+  interval: 10s
+  timeout: 5s
+  retries: 5
+  start_period: 120s
+
 services:
   postgres:
     image: postgres:16-bookworm
@@ -16,6 +39,7 @@ services:
       retries: 10
       start_period: 10s
     restart: unless-stopped
+
   jwt-validator:
     build:
       context: .
@@ -24,12 +48,23 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY_is_required}
     expose:
       - "8000"
+    healthcheck: *http-healthcheck
     restart: unless-stopped
+
   consul:
     image: hashicorp/consul:latest
-    command: agent -dev -client=0.0.0.0
+    command: agent -dev -client=0.0.0.0 -config-file=/consul/services.json
+    volumes:
+      - ./consul/services.json:/consul/services.json:ro
     ports:
       - "8500:8500"
+    healthcheck:
+      test: ["CMD", "consul", "operator", "raft", "list-peers"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
 
   auth-service:
     build:
@@ -48,7 +83,10 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - consul
+      consul:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   catalog-1:
     image: ais-catalog:latest
@@ -65,7 +103,10 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - consul
+      consul:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   catalog-2:
     image: ais-catalog:latest
@@ -79,25 +120,46 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - consul
-      - catalog-1
-
+      consul:
+        condition: service_healthy
+      catalog-1:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   nginx:
     image: nginx:alpine
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
-      - catalog-1
-      - catalog-2
-      - auth-service
-      - jwt-validator
-      - order-service
+      catalog-1:
+        condition: service_healthy
+      catalog-2:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      jwt-validator:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1/health/live
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
   order-service:
     build:
       context: .
       dockerfile: order_service/Dockerfile
-
     environment:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
@@ -114,7 +176,9 @@ services:
       postgres:
         condition: service_healthy
       kafka:
-        condition: service_started
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+    restart: unless-stopped
 
   graphql-gateway:
     build:
@@ -124,8 +188,13 @@ services:
       ORDER_SERVICE_URL: http://order-service:8000
       CATALOG_SERVICE_URL: http://nginx/catalog
     depends_on:
-      - order-service
-      - nginx
+      order-service:
+        condition: service_healthy
+      nginx:
+        condition: service_healthy
+    healthcheck: *http-healthcheck
+    restart: unless-stopped
+
   rabbitmq:
     image: rabbitmq:3-management
     ports:
@@ -135,11 +204,12 @@ services:
       RABBITMQ_DEFAULT_USER: lab4
       RABBITMQ_DEFAULT_PASS: lab4pass
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 15
       start_period: 10s
+    restart: unless-stopped
 
   payment-service:
     build:
@@ -152,6 +222,7 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
 
   notification-service:
@@ -165,6 +236,7 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck: *worker-healthcheck
     restart: unless-stopped
 
   payment-grpc:
@@ -175,6 +247,16 @@ services:
       - "127.0.0.1:50051:50051"
     environment:
       GRPC_PORT: "50051"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import grpc; channel = grpc.insecure_channel('127.0.0.1:50051'); grpc.channel_ready_future(channel).result(timeout=3); channel.close()"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
 
   kafka:
@@ -195,6 +277,18 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
     volumes:
       - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        - CMD
+        - /opt/kafka/bin/kafka-topics.sh
+        - --bootstrap-server
+        - kafka:9093
+        - --list
+      interval: 30s
+      timeout: 20s
+      retries: 5
+      start_period: 40s
+    restart: unless-stopped
 
   kafka-ui:
     image: ghcr.io/kafbat/kafka-ui:v1.4.2
@@ -204,7 +298,21 @@ services:
       KAFKA_CLUSTERS_0_NAME: lab6-local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9093
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:8080/actuator/health
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
 
   order-read-service:
     build:
@@ -215,8 +323,11 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck: *http-healthcheck
+
   analytics-service:
     build:
       context: .
@@ -228,8 +339,11 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck: *http-healthcheck
+
   order-write-service:
     build:
       context: .
@@ -237,8 +351,10 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9093
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck: *http-healthcheck
 
   api-gateway:
     build:
@@ -253,10 +369,15 @@ services:
       TRACING_ENABLED: "true"
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
-      - auth-service
-      - nginx
-      - order-service
+      auth-service:
+        condition: service_healthy
+      nginx:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck: *http-healthcheck
+
   prometheus:
     image: prom/prometheus:v2.47.0
     ports:
@@ -264,32 +385,122 @@ services:
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:9090/-/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
+
   loki:
     image: grafana/loki:2.9.0
     command: -config.file=/etc/loki/local-config.yaml
     ports:
       - "127.0.0.1:3100:3100"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:3100/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
     restart: unless-stopped
 
   promtail:
-    image: grafana/promtail:2.9.0
+    build:
+      context: ./observability
+      dockerfile: Dockerfile.promtail
+    image: ais-promtail:2.9.0
     command: -config.file=/etc/promtail/config.yml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ./observability/promtail-config.yml:/etc/promtail/config.yml:ro
       - promtail-data:/var/lib/promtail
     depends_on:
-      - loki
+      loki:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/busybox
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:9080/ready
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
+
   jaeger:
     image: cr.jaegertracing.io/jaegertracing/jaeger:2.23.0
     ports:
       - "127.0.0.1:16686:16686"
       - "127.0.0.1:4318:4318"
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:13133/status
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD_is_required}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      jaeger:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - wget
+        - -q
+        - -O
+        - /dev/null
+        - http://127.0.0.1:3000/api/health
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
 volumes:
   kafka-data:
   prometheus-data:
   promtail-data:
   postgres-data:
+  grafana-data:

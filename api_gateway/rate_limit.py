@@ -1,27 +1,52 @@
 
 import asyncio
+import os
 import time
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
 
-WINDOW_SECONDS = 15 * 60
-GENERAL_LIMIT = 100
-LOGIN_LIMIT = 5
+def read_positive_int(name: str, default: int) -> int:
+    value = int(os.getenv(name, str(default)))
 
-# Счётчики запросов:
-# (IP, тип лимита) -> (номер окна, количество запросов)
+    if value <= 0:
+        raise ValueError(
+            f"{name} must be a positive integer"
+        )
+
+    return value
+
+
+WINDOW_SECONDS = 15 * 60
+
+GENERAL_LIMIT = read_positive_int(
+    "RATE_LIMIT_GENERAL",
+    100,
+)
+
+LOGIN_LIMIT = read_positive_int(
+    "RATE_LIMIT_LOGIN",
+    5,
+)
+
+
+# (IP, limit type) -> (window number, count)
 counters = {}
 counter_lock = asyncio.Lock()
 
 
-def register_request(ip: str, limit_type: str, now: float):
+def register_request(
+    ip: str,
+    limit_type: str,
+    now: float,
+):
     window_number = int(now // WINDOW_SECONDS)
     key = (ip, limit_type)
 
     previous_window, count = counters.get(
-        key, (window_number, 0)
+        key,
+        (window_number, 0),
     )
 
     if previous_window != window_number:
@@ -38,11 +63,20 @@ async def rate_limit_middleware(
     call_next,
 ):
     if (
-            request.method == "GET"
-            and request.url.path == "/metrics"
-        ):
-            return await call_next(request)
-    ip = request.client.host if request.client else "unknown"
+        request.method == "GET"
+        and request.url.path in (
+            "/metrics",
+            "/health/live",
+        )
+    ):
+        return await call_next(request)
+
+    ip = (
+        request.client.host
+        if request.client
+        else "unknown"
+    )
+
     now = time.time()
 
     is_login = (
@@ -52,14 +86,18 @@ async def rate_limit_middleware(
 
     async with counter_lock:
         general_count = register_request(
-            ip, "general", now
+            ip,
+            "general",
+            now,
         )
 
         login_count = 0
 
         if is_login:
             login_count = register_request(
-                ip, "login", now
+                ip,
+                "login",
+                now,
             )
 
     limit = LOGIN_LIMIT if is_login else GENERAL_LIMIT
@@ -88,13 +126,16 @@ async def rate_limit_middleware(
         response.headers["Retry-After"] = str(
             max(1, reset_at - int(now))
         )
+
     else:
         response = await call_next(request)
 
     response.headers["X-RateLimit-Limit"] = str(limit)
+
     response.headers["X-RateLimit-Remaining"] = str(
         remaining
     )
+
     response.headers["X-RateLimit-Reset"] = str(
         reset_at
     )

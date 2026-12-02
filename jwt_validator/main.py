@@ -1,5 +1,5 @@
 import os
-
+from observability.health import setup_health
 import jwt
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import Response
@@ -8,7 +8,7 @@ from observability.metrics import setup_metrics
 app = FastAPI(title="JWT Validator")
 setup_metrics(app)
 security = HTTPBearer(auto_error=False)
-
+setup_health(app, "jwt-validator")
 
 @app.get("/internal/validate")
 def validate_token(

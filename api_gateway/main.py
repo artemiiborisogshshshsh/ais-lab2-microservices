@@ -7,12 +7,13 @@ from fastapi.responses import JSONResponse, Response
 from observability.metrics import setup_metrics
 from observability.http_logging import setup_http_logging
 from observability.http_tracing import setup_http_tracing
-
+from observability.health import setup_health
 app = FastAPI(
     title="API Gateway",
     description="Единая точка входа в микросервисную систему",
     version="1.0.0",
 )
+setup_health(app, "api-gateway")
 app.middleware("http")(rate_limit_middleware)
 setup_metrics(app)
 setup_http_logging(app, "api-gateway")

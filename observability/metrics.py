@@ -45,7 +45,7 @@ def setup_metrics(
         request: Request,
         call_next,
     ):
-        if request.url.path == "/metrics":
+        if request.url.path in ("/metrics", "/health/live"):
             return await call_next(request)
 
         start_time = perf_counter()

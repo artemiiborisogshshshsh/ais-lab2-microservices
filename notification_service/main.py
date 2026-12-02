@@ -2,7 +2,7 @@ import json
 import os
 
 import pika
-
+from observability.rabbitmq_connection import connect_rabbitmq
 from observability.logging import get_service_logger
 from observability.messaging_tracing import (
     traced_consumer,
@@ -96,12 +96,10 @@ def process_notification(
 
 
 def main():
-    metrics.start(port=9100)
     setup_worker_tracing("notification-service")
+
     try:
-        connection = pika.BlockingConnection(
-            pika.URLParameters(os.environ["RABBITMQ_URL"])
-        )
+        connection = connect_rabbitmq()
 
     except (pika.exceptions.AMQPError, OSError):
         logger.error("RabbitMQ connection failed")
@@ -139,6 +137,8 @@ def main():
         on_message_callback=process_notification,
         auto_ack=False,
     )
+
+    metrics.start(port=9100)
 
     logger.info("Notification Service started")
     logger.info("Waiting for notification events")

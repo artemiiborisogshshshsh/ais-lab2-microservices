@@ -4,7 +4,7 @@ import os
 from copy import deepcopy
 from contextlib import asynccontextmanager
 from threading import Event, Lock, Thread
-
+from observability.health import setup_health
 from fastapi import FastAPI, HTTPException
 from kafka import KafkaConsumer
 from observability.metrics import setup_metrics
@@ -190,7 +190,7 @@ app = FastAPI(
     description="CQRS Read Side для лабораторной №6",
     lifespan=lifespan
 )
-
+setup_health(app, "order-read-service")
 setup_metrics(app)
 
 tracer_provider = setup_http_tracing(

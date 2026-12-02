@@ -1,6 +1,6 @@
 import os
 import uuid
-
+from observability.health import setup_health
 from fastapi import FastAPI, status, HTTPException, Query, Header, Depends
 from pydantic import BaseModel
 from catalog_service.lifespan import lifespan
@@ -15,7 +15,7 @@ app = FastAPI(
 setup_metrics(app)
 
 INSTANCE_NAME = os.getenv("INSTANCE_NAME", "catalog-local")
-
+setup_health(app, INSTANCE_NAME)
 setup_http_logging(app, INSTANCE_NAME)
 setup_http_tracing(app, INSTANCE_NAME)
 

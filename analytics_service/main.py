@@ -3,7 +3,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 from threading import Event, Lock, Thread
-
+from observability.health import setup_health
 from fastapi import FastAPI
 from kafka import KafkaConsumer
 from observability.metrics import setup_metrics
@@ -189,6 +189,7 @@ app = FastAPI(
     description="Аналитика CQRS на основе Kafka",
     lifespan=lifespan
 )
+setup_health(app, "analytics-service")
 setup_metrics(app)
 tracer_provider = setup_http_tracing(
     app,
