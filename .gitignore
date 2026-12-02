@@ -8,3 +8,5 @@ venv/
 .env
 .env.*
 !.env.example
+
+load-tests/results/*-metrics.json
