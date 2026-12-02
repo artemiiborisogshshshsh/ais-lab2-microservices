@@ -5,7 +5,9 @@ import { Rate, Counter } from "k6/metrics";
 const BASE_URL = __ENV.BASE_URL || "http://api-gateway:8000";
 
 const MODE = __ENV.MODE || "smoke";
+
 const SMOKE = MODE === "smoke";
+const STABLE = MODE === "stable";
 
 const businessSuccess = new Rate("business_success");
 const ordersCreated = new Counter("orders_created");
@@ -19,15 +21,20 @@ export const options = {
         vus: 1,
         iterations: 3,
       }
-    : {
-        stages: [
-          { duration: "20s", target: 20 },
-          { duration: "20s", target: 50 },
-          { duration: "20s", target: 100 },
-          { duration: "60s", target: 100 },
-          { duration: "20s", target: 0 },
-        ],
-      }),
+    : STABLE
+      ? {
+          vus: 20,
+          duration: "120s",
+        }
+      : {
+          stages: [
+            { duration: "20s", target: 20 },
+            { duration: "20s", target: 50 },
+            { duration: "20s", target: 100 },
+            { duration: "60s", target: 100 },
+            { duration: "20s", target: 0 },
+          ],
+        }),
 
   setupTimeout: "60s",
 
@@ -37,9 +44,13 @@ export const options = {
 
   thresholds: {
     "http_req_failed{phase:load}": [SMOKE ? "rate==0" : "rate<0.01"],
+
     "http_req_duration{phase:load}": ["p(95)<2000"],
+
     "http_reqs{phase:load}": ["count>0"],
+
     business_success: [SMOKE ? "rate==1" : "rate>0.99"],
+
     orders_created: [SMOKE ? "count==3" : "count>0"],
   },
 };
@@ -148,6 +159,7 @@ export default function (data) {
 
     const loginOk = check(login, {
       "login: HTTP 200": (r) => r.status === 200,
+
       "login: JWT received": () => Boolean(loginData && loginData.access_token),
     });
 
@@ -168,6 +180,7 @@ export default function (data) {
 
     const catalogOk = check(catalog, {
       "catalog: HTTP 200": (r) => r.status === 200,
+
       "catalog: products received": () =>
         Boolean(
           catalogData &&
@@ -191,12 +204,14 @@ export default function (data) {
       `${BASE_URL}/orders`,
       JSON.stringify({
         userId: data.userId,
+
         items: [
           {
             productId: product.id,
             quantity: 1,
           },
         ],
+
         totalAmount: product.price,
         simulateFailure: false,
       }),
@@ -207,6 +222,7 @@ export default function (data) {
 
     const orderOk = check(order, {
       "order: HTTP 201": (r) => r.status === 201,
+
       "order: ID received": () => Boolean(orderData && orderData.id),
     });
 
